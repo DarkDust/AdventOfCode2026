@@ -3,3 +3,5 @@ input.sample
 day*/day?
 day*/day??
 *.dSYM
+compile_commands.json
+.cache
