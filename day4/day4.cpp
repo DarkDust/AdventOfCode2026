@@ -56,57 +56,60 @@ struct Instructions {
     return true;
   }
 
-  [[nodiscard]] auto find_shortest_pattern(
-      std::vector<Color> &candidate, size_t offset = 0,
-      size_t shortest_match = std::numeric_limits<size_t>::max()) const
-      -> size_t {
-    if (offset >= colors.size() || offset + 1 >= shortest_match) {
-      return colors.size();
-    }
+  [[nodiscard]] auto build_pattern(size_t length) const -> std::vector<Color> {
+    // I wish this was my idea...
+    // Try to build a pattern of the given length by trying to fill in the known
+    // colors at the corresponding positions in the pattern. If there is a
+    // conflict, no pattern is possible at the given length.
+    auto result = std::vector<Color>(length, Color::unknown);
 
-    // NOLINTBEGIN(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
-    const auto color = colors[offset];
-    // NOLINTEND(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
-
-    if (color != Color::unknown) {
-      candidate.push_back(color);
-      size_t result{};
-      if (pattern_matches(candidate, candidate.size())) {
-        result = candidate.size();
-      } else {
-        result = find_shortest_pattern(candidate, offset + 1, shortest_match);
+    size_t filled_positions = 0;
+    for (size_t i = 0; i < colors.size(); ++i) {
+      // NOLINTBEGIN(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
+      auto color = colors[i];
+      if (color == Color::unknown) {
+        // Skip the unknowns, we want to look at the known colors here.
+        continue;
       }
-      candidate.pop_back();
-      if (result < shortest_match) {
-        shortest_match = result;
-      }
-      return result;
-    }
 
-    const auto sub_colors = colors.subspan(0, candidate.size() + 1);
-    for (auto candidate_color : {Color::red, Color::orange, Color::yellow,
-                                 Color::green, Color::blue, Color::violet}) {
-      candidate.push_back(candidate_color);
-
-      if (pattern_matches(candidate, candidate.size())) {
-        // Direct hit!
-        auto result = candidate.size();
-        candidate.pop_back();
-        if (result < shortest_match) {
-          shortest_match = result;
+      const auto pos = i % length;
+      const auto existing = result[pos];
+      if (existing == Color::unknown) {
+        // The pattern position is free, fill it.
+        result[pos] = color;
+        if (++filled_positions == length) {
+          // Pattern is complete.
+          return result;
         }
-        return result;
-      } else {
-        auto result =
-            find_shortest_pattern(candidate, offset + 1, shortest_match);
-        candidate.pop_back();
-        if (result < shortest_match) {
-          shortest_match = result;
-        }
+      } else if (existing != color) {
+        // Conflict: the position in the pattern is already taken by a different
+        // color.
+        return {};
+      }
+      // NOLINTEND(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
+    }
+
+    // Special case: all colors are `?`.
+    if (filled_positions == 0) {
+      return {length, Color::red};
+    }
+
+    return result;
+  }
+
+  [[nodiscard]] auto find_shortest_pattern() const -> size_t {
+    for (size_t length = 1; length < colors.size(); ++length) {
+      auto pattern = build_pattern(length);
+      if (pattern.empty()) {
+        continue;
+      }
+
+      if (pattern_matches(pattern)) {
+        return length;
       }
     }
 
-    return shortest_match;
+    return colors.size();
   }
 };
 
@@ -136,7 +139,6 @@ auto main(int argc, char **argv) -> int {
     std::vector<Color> combined{};
     std::string line;
     size_t sum = 0;
-    std::vector<Color> accumulator{};
     while (std::getline(in_file, line)) {
       if (line.length() == 0) {
         continue;
@@ -146,19 +148,16 @@ auto main(int argc, char **argv) -> int {
           | std::ranges::to<std::vector<Color>>();
 
       const auto instructions = Instructions{mapped};
-      sum += instructions.find_shortest_pattern(accumulator);
-      assert(accumulator.empty());
+      sum += instructions.find_shortest_pattern();
 
       combined.append_range(mapped);
     }
 
     std::cout << "Part 1: " << sum << "\n";
 
-    // const auto combined_instructions = Instructions{{combined}};
-    // std::cout << "Part 2: "
-    //           << combined_instructions.find_shortest_pattern(accumulator)
-    //           << "\n";
-    // assert(accumulator.empty());
+    const auto combined_instructions = Instructions{{combined}};
+    std::cout << "Part 2: " << combined_instructions.find_shortest_pattern()
+              << "\n";
 
     return 0;
 
