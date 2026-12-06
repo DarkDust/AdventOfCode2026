@@ -1,10 +1,8 @@
 #include <algorithm>
 #include <cassert>
-#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
-#include <format>
 #include <fstream>
 #include <iostream>
 #include <regex>
@@ -15,7 +13,7 @@
 #include <vector>
 
 static const int max_button_presses = 3;
-static const int max_digits = 4;
+static const int max_display_value = 9999;
 
 static auto throwing_char_to_int(const std::string &str, size_t pos) -> int {
   const char c = str.at(pos);
@@ -28,21 +26,9 @@ static auto throwing_char_to_int(const std::string &str, size_t pos) -> int {
   }
 }
 
-static auto string_to_int(const std::string &str) -> int {
-  int value{};
-  // Ignoring errors.
-  std::from_chars(std::to_address(str.cbegin()), std::to_address(str.cend()),
-                  value);
-  return value;
-}
-
-static auto int_to_string(int value) -> std::string {
-  return std::format("{}", value);
-}
-
 class Operation {
 public:
-  Operation(const std::string &representation) {
+  explicit Operation(const std::string &representation) {
     if (representation == "oct") {
       type = Type::octal;
       digit = alt_digit = 0;
@@ -95,39 +81,66 @@ public:
     }
   }
 
-  [[nodiscard]] auto apply(const std::string &input) const -> std::string {
+  [[nodiscard]] auto apply(int input) const -> int {
+    // NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers)
     switch (type) {
     case Type::digit:
-      if (input == "0") {
-        return {static_cast<char>(digit + '0')};
+      if (input == 0) {
+        return digit;
       }
-      return input + static_cast<char>(digit + '0');
+      return (input * 10) + digit;
 
     case Type::multiply:
-      return int_to_string(string_to_int(input) * digit);
+      return input * digit;
 
     case Type::divide:
-      return int_to_string(string_to_int(input) / digit);
+      return input / digit;
 
     case Type::transform: {
-      std::string output = input;
-      for (auto &c : output) {
-        if (c == (digit + '0')) {
-          c = static_cast<char>(alt_digit + '0');
+      int accumulator = input;
+      int output = 0;
+      int pos = 0;
+
+      if (accumulator == 0) {
+        return alt_digit;
+      }
+
+      while (accumulator != 0) {
+        int digit = accumulator % 10;
+        accumulator /= 10;
+
+        if (digit == this->digit) {
+          output += static_cast<int>(std::pow(10, pos++)) * alt_digit;
+        } else {
+          output += static_cast<int>(std::pow(10, pos++)) * digit;
         }
       }
+
       return output;
     }
 
-    case Type::octal:
-      return std::format("{:0o}", string_to_int(input));
+    case Type::octal: {
+      int accumulator = input;
+      int output = 0;
+      int pos = 0;
+
+      while (accumulator != 0) {
+        int digit = accumulator % 8;
+        accumulator /= 8;
+
+        output += static_cast<int>(std::pow(10, pos++)) * digit;
+      }
+
+      return output;
+    }
 
     case Type::backspace:
-      if (input.length() <= 1) {
-        return "0";
+      if (input <= 9) {
+        return 0;
       }
-      return input.substr(0, input.length() - 1);
+      return input / 10;
     }
+    // NOLINTEND(cppcoreguidelines-avoid-magic-numbers)
   }
 
   auto operator==(const Operation &) const -> bool = default;
@@ -148,28 +161,24 @@ private:
 
 using OpsMap = std::unordered_map<int, std::vector<Operation>>;
 
-static auto evaluate(const std::vector<Operation> &ops) -> int {
-  std::string current = "0";
-
-  for (const auto &op : ops) {
-    auto intermediate = op.apply(current);
-    if (intermediate.length() > max_digits) {
-      return -1;
-    }
-    current = intermediate;
+static auto evaluate(int display, const Operation &op) -> int {
+  auto intermediate = op.apply(display);
+  if (intermediate > max_display_value) {
+    return -1;
   }
 
-  return string_to_int(current);
+  return intermediate;
 }
 
 static auto recurse_limited(const std::vector<Operation> &ops, int max_presses,
                             std::vector<Operation> &current,
-                            std::unordered_set<int> &numbers) -> void {
+                            std::unordered_set<int> &numbers,
+                            int previous_value) -> void {
   for (auto &op : ops) {
     auto intermediate = current;
     intermediate.push_back(op);
 
-    const auto value = evaluate(intermediate);
+    const auto value = evaluate(previous_value, op);
     if (value < 0) {
       // Should not happen in the "limited" version.
       continue;
@@ -178,7 +187,7 @@ static auto recurse_limited(const std::vector<Operation> &ops, int max_presses,
     numbers.emplace(value);
 
     if (intermediate.size() < max_presses) {
-      recurse_limited(ops, max_presses, intermediate, numbers);
+      recurse_limited(ops, max_presses, intermediate, numbers, value);
     }
   }
 }
@@ -206,17 +215,18 @@ static auto recurse_unlimited(const std::vector<Operation> &ops,
       map[previous_value] = {op};
     }
 
-    auto intermediate = current;
-    intermediate.push_back(op);
+    current.push_back(op);
 
-    const auto value = evaluate(intermediate);
+    const auto value = evaluate(previous_value, op);
     if (value < 0) {
+      current.pop_back();
       continue;
     }
 
     numbers.emplace(value);
 
-    recurse_unlimited(ops, intermediate, numbers, map, value);
+    recurse_unlimited(ops, current, numbers, map, value);
+    current.pop_back();
   }
 }
 
@@ -226,7 +236,7 @@ static auto possible_numbers_limited(const std::vector<Operation> &ops,
   std::unordered_set<int> numbers = {0};
   std::vector<Operation> current{};
 
-  recurse_limited(ops, max_presses, current, numbers);
+  recurse_limited(ops, max_presses, current, numbers, 0);
 
   return numbers;
 }
