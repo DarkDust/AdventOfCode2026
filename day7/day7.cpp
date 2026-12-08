@@ -163,8 +163,8 @@ private:
       // "Inverse" case 1.
       auto dx = (ci->second.x - c1->second.x);
       auto dy = (ci->second.y - c1->second.y);
-      auto x = ci->second.x - dx;
-      auto y = ci->second.y - dy;
+      auto x = ci->second.x + dx;
+      auto y = ci->second.y + dy;
       coordinates.emplace(relation2, Coordinate{.x = x, .y = y});
       return true;
     }
@@ -173,9 +173,14 @@ private:
       // "Inverse" case 1.
       auto dx = (ci->second.x - c2->second.x);
       auto dy = (ci->second.y - c2->second.y);
-      auto x = ci->second.x - dx;
-      auto y = ci->second.y - dy;
+      auto x = ci->second.x + dx;
+      auto y = ci->second.y + dy;
       coordinates.emplace(relation1, Coordinate{.x = x, .y = y});
+      return true;
+    }
+
+    if (ci != end && c1 != end && c2 != end) {
+      // All three coordinates are already known.
       return true;
     }
 
