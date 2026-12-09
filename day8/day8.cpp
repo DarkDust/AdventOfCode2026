@@ -1,7 +1,11 @@
 #include <cstdint>
+#include <exception>
 #include <fstream>
+#include <iostream>
 #include <print>
+#include <ranges>
 #include <string>
+#include <utility>
 
 static auto derive_password(const std::string &seed, int64_t start,
                             int64_t length) -> std::string {
@@ -10,10 +14,10 @@ static auto derive_password(const std::string &seed, int64_t start,
 
   int64_t pos = 0;
   int64_t count = 1;
-  while (buffer.size() < required_length) {
+  while (std::cmp_less(buffer.size(), required_length)) {
     auto intermediate = buffer.substr(pos, count);
-    for (auto it = intermediate.rbegin(); it != intermediate.rend(); ++it) {
-      buffer.push_back(*it);
+    for (char ch : std::views::reverse(intermediate)) {
+      buffer.push_back(ch);
     }
     pos++;
     count++;
@@ -49,10 +53,10 @@ static auto derive_password_cycle(const std::string &seed, int64_t start,
   std::string::size_type cycle_len = 0;
   std::string::size_type last_check = 1;
 
-  while (buffer.size() < required_length && cycle_len == 0) {
+  while (std::cmp_less(buffer.size(), required_length) && cycle_len == 0) {
     auto intermediate = buffer.substr(pos, count);
-    for (auto it = intermediate.rbegin(); it != intermediate.rend(); ++it) {
-      buffer.push_back(*it);
+    for (char ch : std::views::reverse(intermediate)) {
+      buffer.push_back(ch);
     }
     pos++;
     count++;
@@ -68,30 +72,35 @@ static auto derive_password_cycle(const std::string &seed, int64_t start,
 }
 
 auto main(int argc, char **argv) -> int {
-  auto in_file = std::ifstream("input.sample");
+  try {
+    auto in_file = std::ifstream("input.sample");
 
-  std::string dummy{};
-  std::string seed{};
-  int64_t start = 0;
-  int64_t length = 0;
+    std::string dummy{};
+    std::string seed{};
+    int64_t start = 0;
+    int64_t length = 0;
 
-  in_file >> dummy;
-  in_file >> seed;
+    in_file >> dummy;
+    in_file >> seed;
 
-  in_file >> dummy;
-  in_file >> dummy;
-  in_file >> start;
+    in_file >> dummy;
+    in_file >> dummy;
+    in_file >> start;
 
-  in_file >> dummy;
-  in_file >> dummy;
-  in_file >> length;
+    in_file >> dummy;
+    in_file >> dummy;
+    in_file >> length;
 
-  std::println("Seed: {}, start: {}, length: {}", seed, start, length);
-  std::println("Part 1: {}", derive_password(seed, start, length));
+    std::println("Seed: {}, start: {}, length: {}", seed, start, length);
+    std::println("Part 1: {}", derive_password(seed, start, length));
 
-  // const int64_t offset = 100000000000000;
-  // std::println("Part 2: {}",
-  //              derive_password_cycle(seed, start + offset, length));
+    // const int64_t offset = 100000000000000;
+    // std::println("Part 2: {}",
+    //              derive_password_cycle(seed, start + offset, length));
+  } catch (const std::exception &except) {
+    std::cerr << except.what() << "\n";
+    return 1;
+  }
 
   return 0;
 }
