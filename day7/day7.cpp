@@ -4,11 +4,14 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <print>
 #include <regex>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <vector>
+
+#include <z3++.h>
 
 struct Coordinate {
   int x, y;
@@ -36,6 +39,38 @@ public:
   }
   [[nodiscard]] auto get_relation2() const -> const std::string & {
     return relation2;
+  }
+
+  [[nodiscard]] auto create_expr(z3::solver &solver,
+                                 z3::context &context) const {
+    auto name_x = context.real_const((what + "_x").c_str());
+    auto name_y = context.real_const((what + "_y").c_str());
+
+    switch (how) {
+    case How::at: {
+      solver.add(name_x == coord.x);
+      solver.add(name_y == coord.y);
+      break;
+    }
+
+    case How::between: {
+      auto r1_x = context.real_const((relation1 + "_x").c_str());
+      auto r1_y = context.real_const((relation1 + "_y").c_str());
+      auto r2_x = context.real_const((relation2 + "_x").c_str());
+      auto r2_y = context.real_const((relation2 + "_y").c_str());
+      solver.add(2 * name_x == r1_x + r2_x);
+      solver.add(2 * name_y == r1_y + r2_y);
+      break;
+    }
+
+    case How::relation: {
+      auto r1_x = context.real_const((relation1 + "_x").c_str());
+      auto r1_y = context.real_const((relation1 + "_y").c_str());
+      solver.add(name_x == r1_x + coord.x);
+      solver.add(name_y == r1_y + coord.y);
+      break;
+    }
+    }
   }
 
 private:
@@ -127,11 +162,31 @@ public:
   }
 
   auto get_x() -> Coordinate {
-    auto x = coordinates.find("X");
-    if (x == coordinates.end()) {
-      throw std::logic_error("there is no X");
+    z3::context context{};
+    z3::solver solver{context};
+
+    for (const auto &instr : instructions) {
+      instr.create_expr(solver, context);
     }
-    return x->second;
+
+    auto result = solver.check();
+    switch (result) {
+    case z3::sat:
+      break;
+
+    case z3::unsat:
+      std::println("Unsatisfied.");
+      return {};
+
+    case z3::unknown:
+      std::println("Unknown.");
+      return {};
+    }
+
+    const auto &model = solver.get_model();
+    const auto &eval_x = model.eval(context.real_const("X_x"));
+    const auto &eval_y = model.eval(context.real_const("X_y"));
+    return {.x = eval_x.get_numeral_int(), .y = eval_y.get_numeral_int()};
   }
 
 private:
@@ -250,8 +305,9 @@ auto main(int argc, char **argv) -> int {
     resolver.resolve();
     auto shovel = resolver.get_shovel();
     std::println("Part 1: {},{}", shovel.x, shovel.y);
-    // auto x = resolver.get_x();
-    // std::println("Part 2: {},{}", x.x, x.y);
+
+    auto x = resolver.get_x();
+    std::println("Part 2: {},{}", x.x, x.y);
 
   } catch (const std::exception &except) {
     std::cerr << except.what() << "\n";
