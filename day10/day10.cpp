@@ -83,7 +83,6 @@ private:
     std::priority_queue<Coordinate, std::vector<Coordinate>,
                         decltype(lower_priority)>
         open_list{lower_priority};
-    std::unordered_set<Coordinate> closed_set{};
 
     open_list.push(start);
     g_score[start] = 0;
@@ -97,11 +96,9 @@ private:
         return count_path(current, came_from);
       }
 
-      closed_set.insert(current);
-
       for (auto neighbor : get_neighbors(current)) {
         auto tentative_g_score = get_g_score(current) + 1;
-        if (tentative_g_score > get_g_score(neighbor)) {
+        if (tentative_g_score >= get_g_score(neighbor)) {
           continue;
         }
 
@@ -109,9 +106,7 @@ private:
         g_score[neighbor] = tentative_g_score;
         f_score[neighbor] = tentative_g_score + estimate_h(neighbor);
 
-        if (!closed_set.contains(neighbor)) {
-          open_list.push(neighbor);
-        }
+        open_list.push(neighbor);
       }
     }
 
