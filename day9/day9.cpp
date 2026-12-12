@@ -1,3 +1,4 @@
+// NOLINTBEGIN(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -92,12 +93,20 @@ constexpr auto can_connect(Trace trace, Direction dir) -> Conclusion {
   }
 }
 
+struct Step {
+  size_t x, y;
+  std::vector<Trace> candidates;
+};
+
 class Map {
 public:
   Map(std::vector<std::vector<Trace>> traces, size_t width, size_t height)
-      : traces(std::move(traces)), width(width), height(height) {};
+      : traces(std::move(traces)), width(width), height(height) {
+    expected_num_traces =
+        (width * height) - find_all(Trace::obstruction).size();
+  };
 
-  auto deduce_all() {
+  auto deduce_partial() {
     auto did_deduce_something = true;
     while (did_deduce_something) {
       did_deduce_something = false;
@@ -109,7 +118,56 @@ public:
     }
   }
 
-  auto print() {
+  auto deduce_remaining() {
+    const auto coordinates = find_all(Trace::damaged);
+    if (coordinates.empty()) {
+      return;
+    }
+
+    std::vector<Step> backtrace{};
+
+    const auto &coordinate = coordinates[0];
+    auto candidates = this->candidates(coordinate.first, coordinate.second);
+    auto count = candidates.size();
+    if (count == 0) {
+      throw std::invalid_argument("no candidates for first damaged trace");
+    }
+    backtrace.emplace_back(coordinate.first, coordinate.second, candidates);
+
+    while (!backtrace.empty()) {
+      auto &step = backtrace.back();
+      if (step.candidates.empty()) {
+        // Candidates exhausted, need to step back.
+        traces[step.y][step.x] = Trace::damaged;
+        backtrace.pop_back();
+        continue;
+      }
+
+      auto candidate = step.candidates.back();
+      step.candidates.pop_back();
+      traces[step.y][step.x] = candidate;
+
+      if (backtrace.size() == coordinates.size()) {
+        // All filled, but is it one closed loop?
+        auto closed = follow_trace();
+        if (closed == expected_num_traces) {
+          return;
+        }
+
+        // No.
+        traces[step.y][step.x] = Trace::damaged;
+        backtrace.pop_back();
+        continue;
+      }
+
+      auto next_coordinate = coordinates[backtrace.size()];
+      backtrace.emplace_back(
+          next_coordinate.first, next_coordinate.second,
+          this->candidates(next_coordinate.first, next_coordinate.second));
+    }
+  }
+
+  auto print() -> void {
     for (const auto &line : traces) {
       auto string = line
           | std::views::transform([](const auto &t) -> char {
@@ -128,8 +186,7 @@ public:
     for (size_t y = 0; y < height; ++y) {
       for (size_t x = 0; x < width; ++x) {
         size_t base = 0;
-        // NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,
-        // cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
+        // NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers)
         switch (traces[y][x]) {
         case up_down:
           base = 2;
@@ -154,8 +211,7 @@ public:
         }
         sum += base * (1 + y + (x * 1000));
       }
-      // NOLINTEND(cppcoreguidelines-avoid-magic-numbers,
-      // cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
+      // NOLINTEND(cppcoreguidelines-avoid-magic-numbers)
     }
 
     return sum;
@@ -165,23 +221,20 @@ private:
   std::vector<std::vector<Trace>> traces;
   size_t width;
   size_t height;
+  size_t expected_num_traces;
 
   auto check(size_t x, size_t y, Direction dir) -> Conclusion {
     if (x >= width || y >= height) {
       return Conclusion::obstructed;
     }
-    // NOLINTBEGIN(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
     const auto &trace = traces[y][x];
-    // NOLINTEND(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
     return can_connect(trace, dir);
   }
 
   auto deduce(size_t x, size_t y) -> bool {
     using enum Conclusion;
 
-    // NOLINTBEGIN(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
     auto &trace = traces[y][x];
-    // NOLINTEND(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
     if (trace != Trace::damaged) {
       return false;
     }
@@ -254,11 +307,166 @@ private:
 
     return false;
   }
+
+  auto find_all(Trace type) -> std::vector<std::pair<size_t, size_t>> {
+    std::vector<std::pair<size_t, size_t>> result{};
+
+    for (size_t y = 0; y < height; ++y) {
+      const auto &line = traces[y];
+      for (size_t x = 0; x < width; ++x) {
+        if (line[x] == type) {
+          result.emplace_back(x, y);
+        }
+      }
+    }
+
+    return result;
+  }
+
+  auto candidates(size_t x, size_t y) -> std::vector<Trace> {
+    using enum Conclusion;
+    std::vector<Trace> result;
+
+    const auto &trace = traces[y][x];
+    if (trace != Trace::damaged) {
+      throw std::invalid_argument("not a damaged trace");
+    }
+
+    auto up = check(x, y - 1, Direction::down);
+    auto down = check(x, y + 1, Direction::up);
+    auto left = check(x - 1, y, Direction::right);
+    auto right = check(x + 1, y, Direction::left);
+
+    if (up != obstructed && down != obstructed && left != connectable
+        && right != connectable) {
+      result.push_back(Trace::up_down);
+    }
+    if (left != obstructed && right != obstructed && up != connectable
+        && down != connectable) {
+      result.push_back(Trace::left_right);
+    }
+    if (up != obstructed && right != obstructed && down != connectable
+        && left != connectable) {
+      result.push_back(Trace::up_right);
+    }
+    if (up != obstructed && left != obstructed && down != connectable
+        && right != connectable) {
+      result.push_back(Trace::up_left);
+    }
+    if (down != obstructed && right != obstructed && up != connectable
+        && left != connectable) {
+      result.push_back(Trace::down_right);
+    }
+    if (down != obstructed && left != obstructed && up != connectable
+        && right != connectable) {
+      result.push_back(Trace::down_left);
+    }
+
+    return result;
+  }
+
+  auto follow_trace() -> size_t {
+    using enum Trace;
+    size_t start_x = 0;
+    size_t start_y = 0;
+    size_t count = 0;
+
+    while (traces[start_y][start_x] == obstruction) {
+      start_x++;
+    }
+
+    size_t x = start_x;
+    size_t y = start_y;
+    size_t prev_x = start_x;
+    size_t prev_y = start_y;
+
+    if (traces[y][x] != down_right) {
+      // We're starting in the upper left. Even if (0, 0) is an obstruction, the
+      // one next to it must be a down_right trace!
+      throw std::logic_error("unexpected start trace");
+    }
+    x++;
+    count++;
+
+    while (!(x == start_x && y == start_y)) {
+      size_t next_x = x;
+      size_t next_y = y;
+      const auto &trace = traces.at(y).at(x);
+
+      switch (trace) {
+      case obstruction:
+      case damaged:
+        throw std::logic_error("board is not complete");
+
+      case up_down:
+        if (prev_y < y) {
+          // Coming from above.
+          next_y++;
+        } else {
+          next_y--;
+        }
+        break;
+
+      case left_right:
+        if (prev_x < x) {
+          // Coming from left.
+          next_x++;
+        } else {
+          next_x--;
+        }
+        break;
+
+      case up_right:
+        if (prev_y < y) {
+          // Coming from above.
+          next_x++;
+        } else {
+          next_y--;
+        }
+        break;
+
+      case up_left:
+        if (prev_y < y) {
+          // Coming from above.
+          next_x--;
+        } else {
+          next_y--;
+        }
+        break;
+
+      case down_right:
+        if (prev_y > y) {
+          // Coming from below.
+          next_x++;
+        } else {
+          next_y++;
+        }
+        break;
+
+      case down_left:
+        if (prev_y > y) {
+          // Coming from below.
+          next_x--;
+        } else {
+          next_y++;
+        }
+        break;
+      }
+
+      count++;
+      prev_x = x;
+      prev_y = y;
+      x = next_x;
+      y = next_y;
+    }
+
+    return count;
+  }
 };
 
 auto main(int argc, char **argv) -> int {
   try {
-    auto in_file = std::ifstream("input.txt");
+    auto in_file = std::ifstream("input.sample");
 
     std::string line{};
     size_t width = 0;
@@ -279,11 +487,15 @@ auto main(int argc, char **argv) -> int {
     map.print();
 
     std::println();
-    map.deduce_all();
+    map.deduce_partial();
+    std::println("Part 1: {}", map.cost());
+
+    map.deduce_remaining();
     map.print();
-    std::println("{}", map.cost());
+    std::println("Part 2: {}", map.cost());
 
   } catch (const std::exception &except) {
     std::cerr << except.what() << "\n";
   }
 }
+// NOLINTEND(cppcoreguidelines-pro-bounds-avoid-unchecked-container-access)
