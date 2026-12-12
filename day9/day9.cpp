@@ -147,16 +147,18 @@ public:
       step.candidates.pop_back();
       traces[step.y][step.x] = candidate;
 
-      if (backtrace.size() == coordinates.size()) {
-        // All filled, but is it one closed loop?
-        auto closed = follow_trace();
-        if (closed == expected_num_traces) {
-          return;
-        }
-
-        // No.
-        traces[step.y][step.x] = Trace::damaged;
-        backtrace.pop_back();
+      auto closed = follow_trace(step.x, step.y);
+      if (closed == expected_num_traces) {
+        // We're done!
+        return;
+      }
+      if (closed > 0) {
+        // Too short, abandon this path.
+        continue;
+      }
+      if (blocks_others(step.x, step.y)) {
+        // This trace causes other positions to become impossible. Abandon this
+        // path.
         continue;
       }
 
@@ -365,27 +367,37 @@ private:
     return result;
   }
 
-  auto follow_trace() -> size_t {
+  auto follow_trace(size_t start_x, size_t start_y) -> size_t {
     using enum Trace;
-    size_t start_x = 0;
-    size_t start_y = 0;
     size_t count = 0;
-
-    while (traces[start_y][start_x] == obstruction) {
-      start_x++;
-    }
 
     size_t x = start_x;
     size_t y = start_y;
     size_t prev_x = start_x;
     size_t prev_y = start_y;
 
-    if (traces[y][x] != down_right) {
-      // We're starting in the upper left. Even if (0, 0) is an obstruction, the
-      // one next to it must be a down_right trace!
-      throw std::logic_error("unexpected start trace");
+    // Need to make a decision for the start: where to move first?
+    switch (traces[y][x]) {
+    case obstruction:
+    case damaged:
+      throw std::logic_error("invalid start");
+
+    case up_down:
+      y++;
+      break;
+
+    case left_right:
+    case up_right:
+    case down_right:
+      x++;
+      break;
+
+    case up_left:
+    case down_left:
+      x--;
+      break;
     }
-    x++;
+
     count++;
 
     while (!(x == start_x && y == start_y)) {
@@ -396,7 +408,8 @@ private:
       switch (trace) {
       case obstruction:
       case damaged:
-        throw std::logic_error("board is not complete");
+        // Not closed yet.
+        return 0;
 
       case up_down:
         if (prev_y < y) {
@@ -462,11 +475,30 @@ private:
 
     return count;
   }
+
+  auto blocks_others(size_t x, size_t y) -> bool {
+    using enum Trace;
+    if (x > 0 && traces[y][x - 1] == damaged && candidates(x - 1, y).empty()) {
+      return true;
+    }
+    if (y > 0 && traces[y - 1][x] == damaged && candidates(x, y - 1).empty()) {
+      return true;
+    }
+    if (x + 1 < width && traces[y][x + 1] == damaged
+        && candidates(x + 1, y).empty()) {
+      return true;
+    }
+    if (y + 1 < height && traces[y + 1][x] == damaged
+        && candidates(x, y + 1).empty()) {
+      return true;
+    }
+    return false;
+  }
 };
 
 auto main(int argc, char **argv) -> int {
   try {
-    auto in_file = std::ifstream("input.sample");
+    auto in_file = std::ifstream("input.txt");
 
     std::string line{};
     size_t width = 0;
@@ -484,14 +516,11 @@ auto main(int argc, char **argv) -> int {
     }
 
     auto map = Map(traces, width, traces.size());
-    map.print();
 
-    std::println();
     map.deduce_partial();
     std::println("Part 1: {}", map.cost());
 
     map.deduce_remaining();
-    map.print();
     std::println("Part 2: {}", map.cost());
 
   } catch (const std::exception &except) {
