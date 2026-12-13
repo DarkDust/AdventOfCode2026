@@ -10,6 +10,7 @@
 #include <regex>
 #include <stdexcept>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -73,6 +74,31 @@ public:
     }
   }
 
+  [[nodiscard]] auto reverse(int64_t acc) const -> std::vector<int64_t> {
+    int64_t result = is_form_a ? acc - value : value - acc;
+    if (!condition) {
+      return {result};
+    }
+
+    if (condition->second(acc, condition->first)) {
+      // acc cannot have been "passed" since it would've triggered the
+      // condition.
+      if (condition->second(result, condition->first)) {
+        // Calculated input triggers condition and is valid.
+        return {result};
+      } else {
+        // We don't have a valid input for this branch.
+        return {};
+      }
+    }
+    if (!condition->second(result, condition->first)) {
+      // Result cannot trigger the condition.
+      return {acc};
+    }
+    // Two valid inputs that yield that same output.
+    return {acc, result};
+  }
+
 private:
   int64_t value;
   bool is_form_a;
@@ -88,11 +114,36 @@ static auto perform(const std::vector<Instruction> &instructions, int64_t acc)
   return acc;
 }
 
+static auto reverse(const std::vector<Instruction> &instructions,
+                    std::vector<Instruction>::const_reverse_iterator it,
+                    int64_t acc, std::unordered_set<int64_t> &results) -> void {
+  if (it == instructions.rend()) {
+    // All instructions are processed! This must be a valid input.
+    results.insert(acc);
+    return;
+  }
+
+  auto inputs = it->reverse(acc);
+  for (auto input : inputs) {
+    reverse(instructions, it + 1, input, results);
+  }
+}
+
+static auto reverse(const std::vector<Instruction> &instructions, int64_t acc)
+    -> size_t {
+  std::unordered_set<int64_t> results{};
+
+  reverse(instructions, instructions.rbegin(), acc, results);
+
+  return results.size();
+}
+
 auto main(int argc, char **argv) -> int {
   try {
     auto in_file = std::ifstream("input.sample");
     std::string line{};
     std::vector<Instruction> instructions{};
+    size_t id = 0;
 
     while (std::getline(in_file, line)) {
       instructions.emplace_back(line);
@@ -100,6 +151,7 @@ auto main(int argc, char **argv) -> int {
 
     const int64_t seed = 2026;
     std::println("Part 1: {}", perform(instructions, seed));
+    std::println("Part 2: {}", reverse(instructions, seed));
 
   } catch (const std::exception &except) {
     std::println(std::cerr, "{}", except.what());
