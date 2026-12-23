@@ -1,3 +1,4 @@
+#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <fstream>
@@ -6,6 +7,24 @@
 #include <ranges>
 #include <string>
 #include <utility>
+
+// 0 = 5
+// 1 = 6  1
+// 2 = 8  3
+// 3 = 11 6
+// 4 = 15 10
+// 5 = 20 15 (x * (x+1)) / 2
+
+// 0 = abcde
+// 1 = abcdea
+//          0 6-x
+// 2 = abcdeacb
+//          021 9-x
+// 3 = abcdeacbedc 13-x
+//          021432
+// 4 = abcdeacbedccaed
+//          0214322043
+// 5 = abcdeacbebccaedebcae
 
 static auto derive_password(const std::string &seed, int64_t start,
                             int64_t length) -> std::string {
@@ -26,54 +45,39 @@ static auto derive_password(const std::string &seed, int64_t start,
   return buffer.substr(start - 1, length);
 }
 
-static auto cycle_finder(const std::string &str,
-                         std::string::size_type &last_length)
-    -> std::string::size_type {
-  const auto max_length = str.size() / 2;
-
-  for (auto len = last_length; len <= max_length; len++) {
-    if (str.compare(0, len, str, len, len) == 0) {
-      // Cycle found!
-      last_length = len;
-      return len;
+auto find_generation(int64_t at_least) -> std::pair<int64_t, int64_t> {
+  for (int64_t generation = 1;; generation++) {
+    int64_t length = (generation * (generation + 1)) / 2;
+    if (length >= at_least) {
+      return {length, generation};
     }
   }
-
-  last_length = max_length + 1;
-  return 0;
 }
 
-static auto derive_password_cycle(const std::string &seed, int64_t start,
-                                  int64_t length) -> std::string {
-  std::string buffer = seed;
-  auto required_length = start + length;
-
-  int64_t pos = 0;
-  int64_t count = 1;
-  std::string::size_type cycle_len = 0;
-  std::string::size_type last_check = 1;
-
-  while (std::cmp_less(buffer.size(), required_length) && cycle_len == 0) {
-    auto intermediate = buffer.substr(pos, count);
-    for (char ch : std::views::reverse(intermediate)) {
-      buffer.push_back(ch);
-    }
-    pos++;
-    count++;
-
-    cycle_len = cycle_finder(buffer, last_check);
+auto find_seed_index(int64_t index, int64_t seed_length) -> int64_t {
+  while (index > seed_length) {
+    auto [length, generation] = find_generation(index - seed_length);
+    auto intermediate = (length + seed_length) - index;
+    index = generation + intermediate;
   }
 
-  std::println("Found cycle of length {}", cycle_len);
-  auto offset =
-      static_cast<std::string::size_type>(required_length) % cycle_len;
+  return index - 1;
+}
 
-  return buffer.substr(offset + start - 1, length);
+auto calculate_password(const std::string &seed, int64_t start, int64_t length)
+    -> std::string {
+  std::string result{};
+  auto seed_length = static_cast<int64_t>(seed.length());
+  for (int64_t i = start; i < start + length; i++) {
+    auto index = find_seed_index(i, seed_length);
+    result += seed.at(index);
+  }
+  return result;
 }
 
 auto main(int argc, char **argv) -> int {
   try {
-    auto in_file = std::ifstream("input.sample");
+    auto in_file = std::ifstream("input.txt");
 
     std::string dummy{};
     std::string seed{};
@@ -92,11 +96,11 @@ auto main(int argc, char **argv) -> int {
     in_file >> length;
 
     std::println("Seed: {}, start: {}, length: {}", seed, start, length);
-    std::println("Part 1: {}", derive_password(seed, start, length));
+    std::println("Part 1: {}", calculate_password(seed, start, length));
 
-    // const int64_t offset = 100000000000000;
-    // std::println("Part 2: {}",
-    //              derive_password_cycle(seed, start + offset, length));
+    const int64_t offset = 100000000000000;
+    std::println("Part 2: {}",
+                 calculate_password(seed, start + offset, length));
   } catch (const std::exception &except) {
     std::cerr << except.what() << "\n";
     return 1;
