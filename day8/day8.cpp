@@ -8,24 +8,6 @@
 #include <string>
 #include <utility>
 
-// 0 = 5
-// 1 = 6  1
-// 2 = 8  3
-// 3 = 11 6
-// 4 = 15 10
-// 5 = 20 15 (x * (x+1)) / 2
-
-// 0 = abcde
-// 1 = abcdea
-//          0 6-x
-// 2 = abcdeacb
-//          021 9-x
-// 3 = abcdeacbedc 13-x
-//          021432
-// 4 = abcdeacbedccaed
-//          0214322043
-// 5 = abcdeacbebccaedebcae
-
 static auto derive_password(const std::string &seed, int64_t start,
                             int64_t length) -> std::string {
   std::string buffer = seed;

@@ -14,6 +14,9 @@
 #include <vector>
 
 enum class Tile : uint8_t { crystal, path, shelter, robot };
+
+enum class Direction : uint8_t { north, east, south, west };
+
 struct Coordinate {
   size_t x, y;
 
@@ -27,6 +30,26 @@ template <> struct std::hash<Coordinate> {
   }
 };
 
+template <> struct std::hash<std::vector<Coordinate>> {
+  auto operator()(const std::vector<Coordinate> &v) const noexcept -> size_t {
+    constexpr size_t magic = 31;
+    size_t total = 0;
+    size_t mult = 1;
+    for (auto c : v) {
+      total += (c.x * magic + c.y) * mult;
+      // NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers)
+      mult += 100'000;
+      // NOLINTEND(cppcoreguidelines-avoid-magic-numbers)
+    }
+    return total;
+  }
+};
+
+struct Robot {
+  Coordinate start;
+  Coordinate shelter;
+};
+
 class Map {
 public:
   explicit Map(std::vector<std::vector<Tile>> map)
@@ -34,29 +57,20 @@ public:
     for (size_t y = 0; y < height; ++y) {
       for (size_t x = 0; x < width; ++x) {
         if (map[y][x] == Tile::robot) {
-          robots.emplace_back(x, y);
+          robot_starts.emplace_back(x, y);
         }
       }
     }
   };
 
-  auto shelter_instructions() -> size_t {
-    size_t res = 0;
+  auto get_robot_starts() -> std::vector<Coordinate> { return robot_starts; }
 
-    for (auto robot : robots) {
-      auto instructions = find_shelter(robot);
-      res += instructions;
-    }
+  auto add_robot(const Robot &robot) -> void { robots.push_back(robot); }
 
-    return res;
-  }
+  auto get_robots() -> std::vector<Robot> { return robots; }
 
-private:
-  std::vector<std::vector<Tile>> map;
-  size_t width, height;
-  std::vector<Coordinate> robots;
-
-  [[nodiscard]] auto find_shelter(Coordinate start) const -> size_t {
+  [[nodiscard]] auto find_shelter(Coordinate start) const
+      -> std::pair<size_t, Coordinate> {
     std::unordered_map<Coordinate, size_t> f_score{};
     std::unordered_map<Coordinate, size_t> g_score{};
     std::unordered_map<Coordinate, Coordinate> came_from{};
@@ -92,7 +106,7 @@ private:
       open_list.pop();
 
       if (get(current) == Tile::shelter) {
-        return count_path(current, came_from);
+        return {count_path(current, came_from), current};
       }
 
       for (auto neighbor : get_neighbors(current)) {
@@ -109,8 +123,102 @@ private:
       }
     }
 
-    return 0;
+    throw std::logic_error("No shelter found");
   }
+
+  auto find_shelters_broadcast() -> size_t {
+    using Positions = std::vector<Coordinate>;
+    struct Trace {
+      Positions positions;
+      size_t steps;
+      size_t estimated_total;
+    };
+
+    std::unordered_map<Positions, size_t> f_score{};
+    std::unordered_map<Positions, size_t> g_score{};
+
+    auto get_f_score = [&f_score](const Positions &p) -> size_t {
+      auto f = f_score.find(p);
+      if (f != f_score.end()) {
+        return (*f).second;
+      }
+      return std::numeric_limits<size_t>::max();
+    };
+    auto get_g_score = [&g_score](const Positions &p) -> size_t {
+      auto g = g_score.find(p);
+      if (g != g_score.end()) {
+        return (*g).second;
+      }
+      return std::numeric_limits<size_t>::max();
+    };
+    auto all_have_sheltered = [this](const Trace &t) -> bool {
+      for (auto pos : t.positions) {
+        if (get(pos) != Tile::shelter) {
+          return false;
+        }
+      }
+      return true;
+    };
+    auto lower_priority = [&get_f_score](const Trace &a,
+                                         const Trace &b) -> bool {
+      if (a.estimated_total != b.estimated_total) {
+        return a.estimated_total > b.estimated_total;
+      }
+      return a.steps < b.steps;
+    };
+    std::priority_queue<Trace, std::vector<Trace>, decltype(lower_priority)>
+        open_list{lower_priority};
+
+    auto start = robots
+        | std::views::transform(
+                     [](const Robot &r) -> Coordinate { return r.start; })
+        | std::ranges::to<Positions>();
+
+    open_list.push({.positions = start,
+                    .steps = 0,
+                    .estimated_total = estimate_h(start, robots)});
+    g_score[start] = 0;
+    f_score[start] = estimate_h(start, robots);
+
+    while (!open_list.empty()) {
+      auto current = open_list.top();
+      open_list.pop();
+
+      if (all_have_sheltered(current)) {
+        return current.steps;
+      }
+
+      for (auto dir : {Direction::north, Direction::east, Direction::south,
+                       Direction::west}) {
+        Positions next_pos{};
+        next_pos.reserve(current.positions.size());
+        for (auto c : current.positions) {
+          next_pos.push_back(move(c, dir));
+        }
+
+        auto tentative_g_score = get_g_score(current.positions) + 1;
+        if (tentative_g_score >= get_g_score(next_pos)) {
+          continue;
+        }
+
+        auto h = estimate_h(next_pos, robots);
+        g_score[next_pos] = tentative_g_score;
+        f_score[next_pos] = tentative_g_score + h;
+
+        open_list.push({.positions = next_pos,
+                        .steps = current.steps + 1,
+                        .estimated_total = current.steps + 1 + h});
+      }
+    }
+
+    throw std::logic_error("No instructions found");
+  }
+
+private:
+  std::vector<std::vector<Tile>> map;
+  size_t width, height;
+  std::vector<Coordinate> robot_starts;
+  std::vector<Robot> robots{};
 
   [[nodiscard]] auto
   count_path(Coordinate coordinate,
@@ -145,11 +253,49 @@ private:
     return result;
   }
 
+  [[nodiscard]] auto move(Coordinate coord, Direction dir) const -> Coordinate {
+    Coordinate result = coord;
+    switch (dir) {
+    case Direction::north:
+      result.y--;
+      break;
+    case Direction::east:
+      result.x++;
+      break;
+    case Direction::south:
+      result.y++;
+      break;
+    case Direction::west:
+      result.x--;
+      break;
+    }
+
+    return (get(result) == Tile::crystal) ? coord : result;
+  }
+
   [[nodiscard]] constexpr auto estimate_h(Coordinate coordinate) const
       -> size_t {
     // Use the lower right corner as the likely target. Calculate Manhattan
     // distance.
     return (width - coordinate.x) + (height - coordinate.y);
+  }
+
+  [[nodiscard]] constexpr auto estimate_h(Coordinate coordinate,
+                                          const Robot &robot) const -> size_t {
+    return (std::max(coordinate.x, robot.shelter.x)
+            - std::min(coordinate.x, robot.shelter.x))
+        + (std::max(coordinate.y, robot.shelter.y)
+           - std::min(coordinate.y, robot.shelter.y));
+  }
+
+  [[nodiscard]] constexpr auto
+  estimate_h(const std::vector<Coordinate> &coords,
+             const std::vector<Robot> &robots) const -> size_t {
+    size_t remaining = 0;
+    for (size_t i = 0; i < robots.size(); ++i) {
+      remaining = std::max(remaining, estimate_h(coords[i], robots[i]));
+    }
+    return remaining;
   }
 
   [[nodiscard]] constexpr auto get(Coordinate coordinate) const -> Tile {
@@ -196,9 +342,21 @@ auto main(int argc, char **argv) -> int {
 
     size_t instructions = 1;
     for (auto &map : maps) {
-      instructions *= map.shelter_instructions();
+      size_t total_length = 0;
+      for (const auto start : map.get_robot_starts()) {
+        auto [length, shelter] = map.find_shelter(start);
+        map.add_robot({.start = start, .shelter = shelter});
+        total_length += length;
+      }
+      instructions *= total_length;
     }
     std::println("Part 1: {}", instructions);
+
+    size_t broadcast_instructions = 1;
+    for (auto &map : maps) {
+      broadcast_instructions *= map.find_shelters_broadcast();
+    }
+    std::println("Part 2: {}", broadcast_instructions);
 
   } catch (const std::exception &except) {
     std::println(std::cerr, "{}", except.what());
