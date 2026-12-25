@@ -53,11 +53,30 @@ struct Robot {
 class Map {
 public:
   explicit Map(std::vector<std::vector<Tile>> map)
-      : map(map), width(map.front().size()), height(map.size()) {
+      : map(map), width(map.front().size()), height(map.size()),
+        distance_to_shelter(height, std::vector<size_t>(width, unreachable)) {
+    std::queue<Coordinate> frontier;
     for (size_t y = 0; y < height; ++y) {
       for (size_t x = 0; x < width; ++x) {
         if (map[y][x] == Tile::robot) {
           robot_starts.emplace_back(x, y);
+        } else if (map[y][x] == Tile::shelter) {
+          distance_to_shelter[y][x] = 0;
+          frontier.emplace(x, y);
+        }
+      }
+    }
+
+    // Calculate a distance-to-shelter map so we can implement a better
+    // `estimate_h` for the broadcast search.
+    while (!frontier.empty()) {
+      const auto current = frontier.front();
+      frontier.pop();
+      for (auto neighbor : get_neighbors(current)) {
+        auto &distance = distance_to_shelter[neighbor.y][neighbor.x];
+        if (distance == unreachable) {
+          distance = distance_to_shelter[current.y][current.x] + 1;
+          frontier.push(neighbor);
         }
       }
     }
@@ -174,11 +193,10 @@ public:
                      [](const Robot &r) -> Coordinate { return r.start; })
         | std::ranges::to<Positions>();
 
-    open_list.push({.positions = start,
-                    .steps = 0,
-                    .estimated_total = estimate_h(start, robots)});
+    open_list.push(
+        {.positions = start, .steps = 0, .estimated_total = estimate_h(start)});
     g_score[start] = 0;
-    f_score[start] = estimate_h(start, robots);
+    f_score[start] = estimate_h(start);
 
     while (!open_list.empty()) {
       auto current = open_list.top();
@@ -201,7 +219,7 @@ public:
           continue;
         }
 
-        auto h = estimate_h(next_pos, robots);
+        auto h = estimate_h(next_pos);
         g_score[next_pos] = tentative_g_score;
         f_score[next_pos] = tentative_g_score + h;
 
@@ -217,6 +235,8 @@ public:
 private:
   std::vector<std::vector<Tile>> map;
   size_t width, height;
+  static constexpr size_t unreachable = std::numeric_limits<size_t>::max();
+  std::vector<std::vector<size_t>> distance_to_shelter;
   std::vector<Coordinate> robot_starts;
   std::vector<Robot> robots{};
 
@@ -280,20 +300,11 @@ private:
     return (width - coordinate.x) + (height - coordinate.y);
   }
 
-  [[nodiscard]] constexpr auto estimate_h(Coordinate coordinate,
-                                          const Robot &robot) const -> size_t {
-    return (std::max(coordinate.x, robot.shelter.x)
-            - std::min(coordinate.x, robot.shelter.x))
-        + (std::max(coordinate.y, robot.shelter.y)
-           - std::min(coordinate.y, robot.shelter.y));
-  }
-
-  [[nodiscard]] constexpr auto
-  estimate_h(const std::vector<Coordinate> &coords,
-             const std::vector<Robot> &robots) const -> size_t {
+  [[nodiscard]] auto estimate_h(const std::vector<Coordinate> &coords) const
+      -> size_t {
     size_t remaining = 0;
-    for (size_t i = 0; i < robots.size(); ++i) {
-      remaining = std::max(remaining, estimate_h(coords[i], robots[i]));
+    for (auto coord : coords) {
+      remaining = std::max(remaining, distance_to_shelter[coord.y][coord.x]);
     }
     return remaining;
   }
