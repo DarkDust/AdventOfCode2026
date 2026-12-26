@@ -7,10 +7,10 @@
 #include <memory>
 #include <optional>
 #include <print>
+#include <ranges>
 #include <regex>
 #include <stdexcept>
 #include <string>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -21,6 +21,145 @@ static constexpr auto int64FromString(const std::string &input) -> int64_t {
                   result);
 
   return result;
+}
+
+enum class Comparison : uint8_t { Less, Greater };
+
+struct Range {
+  int64_t start;
+  int64_t end;
+};
+
+using RangeList = std::vector<Range>;
+
+constexpr static auto add_range(RangeList &list, Range range) -> void {
+  // Insert by range start.
+  auto it = list.begin();
+  for (; it != list.end(); ++it) {
+    if (range.start >= it->start && range.end <= it->end) {
+      // Range already known.
+      return;
+    }
+    if (range.start < it->start) {
+      break;
+    }
+  }
+
+  list.insert(it, range);
+
+  // Compact overlapping ranges.
+  if (list.size() == 1) {
+    return;
+  }
+
+  for (auto did_something = true; did_something; did_something = false) {
+    auto end_minus_one = list.end() - 1;
+    for (auto it = list.begin(); it != end_minus_one; it++) {
+      auto &r1 = *it;
+      auto &r2 = *(it + 1);
+
+      if ((r1.end + 1) >= r2.start) {
+        r1.end = r2.end;
+        did_something = true;
+        list.erase(it + 1);
+        break;
+      }
+    }
+  }
+}
+
+constexpr static auto offset_range(RangeList &list, int64_t offset) -> void {
+  for (auto &it : list) {
+    it.start -= offset;
+    it.end -= offset;
+  }
+}
+
+constexpr static auto offset_range_reverse(RangeList &list, int64_t offset)
+    -> void {
+  RangeList intermediate{};
+  for (auto &it : std::views::reverse(list)) {
+    intermediate.push_back(
+        {.start = offset - it.end, .end = offset - it.start});
+  }
+  list = intermediate;
+}
+
+// The idea with all four following offset_range_* functions is to check for
+// each "output" range which parts can take the "skipped" part (not matching the
+// condition) and which parts take the "executed" part (matching the condition).
+constexpr static auto offset_range_below(RangeList &list, int64_t offset,
+                                         int64_t below) -> void {
+  RangeList inputs;
+  for (Range output : list) {
+    Range skipped{.start = std::max(output.start, below), .end = output.end};
+    if (skipped.start <= skipped.end) {
+      add_range(inputs, skipped);
+    }
+
+    Range executed{.start = output.start - offset,
+                   .end = std::min(output.end - offset, below - 1)};
+    if (executed.start <= executed.end) {
+      add_range(inputs, executed);
+    }
+  }
+  list = inputs;
+}
+
+constexpr static auto offset_range_above(RangeList &list, int64_t offset,
+                                         int64_t above) -> void {
+  RangeList inputs;
+  for (Range output : list) {
+    Range skipped{.start = output.start, .end = std::min(output.end, above)};
+    if (skipped.start <= skipped.end) {
+      add_range(inputs, skipped);
+    }
+
+    Range executed{.start = std::max(output.start - offset, above + 1),
+                   .end = output.end - offset};
+    if (executed.start <= executed.end) {
+      add_range(inputs, executed);
+    }
+  }
+  list = inputs;
+}
+
+constexpr static auto offset_range_reverse_below(RangeList &list,
+                                                 int64_t offset, int64_t below)
+    -> void {
+  RangeList inputs;
+  for (Range output : list) {
+    Range skipped{.start = std::max(output.start, below), .end = output.end};
+    if (skipped.start <= skipped.end) {
+      add_range(inputs, skipped);
+    }
+
+    Range executed{.start = offset - output.end, .end = offset - output.start};
+    executed.end = std::min(executed.end, below - 1);
+    if (executed.start <= executed.end) {
+      add_range(inputs, executed);
+    }
+  }
+  list = inputs;
+}
+
+constexpr static auto offset_range_reverse_above(RangeList &list,
+                                                 int64_t offset, int64_t above)
+    -> void {
+  RangeList inputs;
+  for (Range output : list) {
+    Range skipped{.start = output.start, .end = std::min(output.end, above)};
+    if (skipped.start <= skipped.end) {
+      add_range(inputs, skipped);
+    }
+
+    Range executed{.start = offset - output.end, .end = offset - output.start};
+    executed.start = std::max(executed.start, above + 1);
+    if (executed.start <= executed.end) {
+      add_range(inputs, executed);
+    }
+  }
+  list = inputs;
 }
 
 class Instruction {
@@ -51,8 +190,10 @@ public:
       std::function<bool(int64_t, int64_t)> comparison;
       if (match_condition->str(1) == "<") {
         comparison = std::less<int64_t>{};
+        this->comparison = Comparison::Less;
       } else {
         comparison = std::greater<int64_t>{};
+        this->comparison = Comparison::Greater;
       }
       auto comparator = int64FromString(match_condition->str(2));
       condition = std::pair(comparator, comparison);
@@ -74,29 +215,31 @@ public:
     }
   }
 
-  [[nodiscard]] auto reverse(int64_t acc) const -> std::vector<int64_t> {
-    int64_t result = is_form_a ? acc - value : value - acc;
+  auto reverse(RangeList &list) const -> void {
     if (!condition) {
-      return {result};
+      // Easy!
+      if (is_form_a) {
+        offset_range(list, value);
+      } else {
+        offset_range_reverse(list, value);
+      }
+      return;
     }
 
-    if (condition->second(acc, condition->first)) {
-      // acc cannot have been "passed" since it would've triggered the
-      // condition.
-      if (condition->second(result, condition->first)) {
-        // Calculated input triggers condition and is valid.
-        return {result};
+    if (is_form_a) {
+      if (comparison == Comparison::Less) {
+        offset_range_below(list, value, condition->first);
       } else {
-        // We don't have a valid input for this branch.
-        return {};
+        offset_range_above(list, value, condition->first);
       }
+      return;
     }
-    if (!condition->second(result, condition->first)) {
-      // Result cannot trigger the condition.
-      return {acc};
+
+    if (comparison == Comparison::Less) {
+      offset_range_reverse_below(list, value, condition->first);
+    } else {
+      offset_range_reverse_above(list, value, condition->first);
     }
-    // Two valid inputs that yield that same output.
-    return {acc, result};
   }
 
 private:
@@ -104,6 +247,7 @@ private:
   bool is_form_a;
   std::optional<std::pair<int64_t, std::function<bool(int64_t, int64_t)>>>
       condition;
+  Comparison comparison{};
 };
 
 static auto perform(const std::vector<Instruction> &instructions, int64_t acc)
@@ -114,33 +258,25 @@ static auto perform(const std::vector<Instruction> &instructions, int64_t acc)
   return acc;
 }
 
-static auto reverse(const std::vector<Instruction> &instructions,
-                    std::vector<Instruction>::const_reverse_iterator it,
-                    int64_t acc, std::unordered_set<int64_t> &results) -> void {
-  if (it == instructions.rend()) {
-    // All instructions are processed! This must be a valid input.
-    results.insert(acc);
-    return;
-  }
-
-  auto inputs = it->reverse(acc);
-  for (auto input : inputs) {
-    reverse(instructions, it + 1, input, results);
-  }
-}
-
 static auto reverse(const std::vector<Instruction> &instructions, int64_t acc)
     -> size_t {
-  std::unordered_set<int64_t> results{};
+  RangeList list{Range{.start = acc, .end = acc}};
 
-  reverse(instructions, instructions.rbegin(), acc, results);
+  for (auto &instr : std::views::reverse(instructions)) {
+    instr.reverse(list);
+  }
 
-  return results.size();
+  size_t count = 0;
+  for (auto &range : list) {
+    count += (range.end + 1) - range.start;
+  }
+
+  return count;
 }
 
 auto main(int argc, char **argv) -> int {
   try {
-    auto in_file = std::ifstream("input.sample");
+    auto in_file = std::ifstream("input.txt");
     std::string line{};
     std::vector<Instruction> instructions{};
     size_t id = 0;
