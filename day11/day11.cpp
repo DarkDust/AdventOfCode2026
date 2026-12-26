@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <charconv>
 #include <cstdint>
 #include <exception>
@@ -32,25 +33,12 @@ struct Range {
 
 using RangeList = std::vector<Range>;
 
-constexpr static auto add_range(RangeList &list, Range range) -> void {
-  // Insert by range start.
-  auto it = list.begin();
-  for (; it != list.end(); ++it) {
-    if (range.start >= it->start && range.end <= it->end) {
-      // Range already known.
-      return;
-    }
-    if (range.start < it->start) {
-      break;
-    }
-  }
-
-  list.insert(it, range);
-
-  // Compact overlapping ranges.
+constexpr static void compact_ranges(RangeList &list) {
   if (list.size() == 1) {
     return;
   }
+
+  std::ranges::sort(list, {}, &Range::start);
 
   for (auto did_something = true; did_something; did_something = false) {
     auto end_minus_one = list.end() - 1;
@@ -94,15 +82,16 @@ constexpr static auto offset_range_below(RangeList &list, int64_t offset,
   for (Range output : list) {
     Range skipped{.start = std::max(output.start, below), .end = output.end};
     if (skipped.start <= skipped.end) {
-      add_range(inputs, skipped);
+      inputs.push_back(skipped);
     }
 
     Range executed{.start = output.start - offset,
                    .end = std::min(output.end - offset, below - 1)};
     if (executed.start <= executed.end) {
-      add_range(inputs, executed);
+      inputs.push_back(executed);
     }
   }
+  compact_ranges(inputs);
   list = inputs;
 }
 
@@ -112,15 +101,16 @@ constexpr static auto offset_range_above(RangeList &list, int64_t offset,
   for (Range output : list) {
     Range skipped{.start = output.start, .end = std::min(output.end, above)};
     if (skipped.start <= skipped.end) {
-      add_range(inputs, skipped);
+      inputs.push_back(skipped);
     }
 
     Range executed{.start = std::max(output.start - offset, above + 1),
                    .end = output.end - offset};
     if (executed.start <= executed.end) {
-      add_range(inputs, executed);
+      inputs.push_back(executed);
     }
   }
+  compact_ranges(inputs);
   list = inputs;
 }
 
@@ -131,15 +121,16 @@ constexpr static auto offset_range_reverse_below(RangeList &list,
   for (Range output : list) {
     Range skipped{.start = std::max(output.start, below), .end = output.end};
     if (skipped.start <= skipped.end) {
-      add_range(inputs, skipped);
+      inputs.push_back(skipped);
     }
 
     Range executed{.start = offset - output.end, .end = offset - output.start};
     executed.end = std::min(executed.end, below - 1);
     if (executed.start <= executed.end) {
-      add_range(inputs, executed);
+      inputs.push_back(executed);
     }
   }
+  compact_ranges(inputs);
   list = inputs;
 }
 
@@ -150,15 +141,16 @@ constexpr static auto offset_range_reverse_above(RangeList &list,
   for (Range output : list) {
     Range skipped{.start = output.start, .end = std::min(output.end, above)};
     if (skipped.start <= skipped.end) {
-      add_range(inputs, skipped);
+      inputs.push_back(skipped);
     }
 
     Range executed{.start = offset - output.end, .end = offset - output.start};
     executed.start = std::max(executed.start, above + 1);
     if (executed.start <= executed.end) {
-      add_range(inputs, executed);
+      inputs.push_back(executed);
     }
   }
+  compact_ranges(inputs);
   list = inputs;
 }
 
